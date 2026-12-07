@@ -274,28 +274,43 @@ function analyse(frames, W, H, view, hand) {
 
     const a0 = valid[0];
     const bodyH = Math.abs(mid(P(a0, L.lAn), P(a0, L.rAn)).y - P(a0, L.nose).y) || H * 0.6;
-    if (range < bodyH * 0.25) {
-        throw new Error('Gerakan swing tidak terdeteksi. Rekam satu swing penuh dari posisi siap sampai finish.');
+    const handSpan = Math.max(...hy) - minY;
+    if (handSpan < bodyH * 0.12) {
+        throw new Error('Gerakan swing tidak terdeteksi. Pastikan video berisi ayunan stik, bukan hanya posisi diam.');
     }
 
     const thr = baseline - 0.55 * range;
     const findFrom = (from, test) => { for (let k = from; k < hy.length; k++) if (test(hy[k])) return k; return -1; };
     const argBetween = (from, to, better) => { let best = from; for (let k = from; k <= to; k++) if (better(hy[k], hy[best])) best = k; return best; };
 
-    const k1 = findFrom(0, (v) => v < thr);
+    // Cara utama: cari tahapan dari pola tinggi tangan (siap -> naik -> turun -> naik lagi).
+    // Kalau video tidak dimulai dari posisi siap (mis. langsung dari backswing / potongan video turnamen),
+    // pola itu tidak lengkap. Dulu analisis langsung gagal; sekarang tahapan DIPERKIRAKAN dari titik
+    // tertinggi & terendah tangan, supaya hasil + gambar tetap keluar (dan AI Coach tetap bisa menilai).
+    let kStart, kBack, kTop, kImpact, kFinish;
+    let approx = false;
+    const k1 = range >= bodyH * 0.25 ? findFrom(0, (v) => v < thr) : -1;
     const k2 = k1 >= 0 ? findFrom(k1, (v) => v > thr) : -1;
-    if (k1 < 0 || k2 < 0) {
-        throw new Error('Tahapan swing tidak lengkap. Pastikan video berisi backswing, pukulan, dan follow through.');
-    }
-    const kTop = argBetween(k1, k2 - 1, (a, b) => a < b);
-    let k3 = findFrom(k2, (v) => v < thr);
-    if (k3 < 0) k3 = hy.length - 1;
-    const kImpact = argBetween(k2, k3, (a, b) => a > b);
-    const kFinish = k3 < hy.length - 1 ? argBetween(k3, hy.length - 1, (a, b) => a < b) : hy.length - 1;
 
-    let kStart = 0;
-    for (let k = kTop; k >= 0; k--) { if (hy[k] > baseline - 0.1 * range) { kStart = k; break; } }
-    const kBack = Math.round((kStart + kTop) / 2);
+    if (k1 >= 0 && k2 >= 0) {
+        kTop = argBetween(k1, k2 - 1, (a, b) => a < b);
+        let k3 = findFrom(k2, (v) => v < thr);
+        if (k3 < 0) k3 = hy.length - 1;
+        kImpact = argBetween(k2, k3, (a, b) => a > b);
+        kFinish = k3 < hy.length - 1 ? argBetween(k3, hy.length - 1, (a, b) => a < b) : hy.length - 1;
+
+        kStart = 0;
+        for (let k = kTop; k >= 0; k--) { if (hy[k] > baseline - 0.1 * range) { kStart = k; break; } }
+    } else {
+        approx = true;
+        const last = hy.length - 1;
+        kImpact = argBetween(0, last, (a, b) => a > b);              // tangan paling rendah
+        kTop = kImpact > 0 ? argBetween(0, kImpact, (a, b) => a < b) : 0;   // tangan tertinggi sebelum impact
+        kFinish = kImpact < last ? argBetween(kImpact, last, (a, b) => a < b) : last; // tertinggi sesudah impact
+        kStart = kTop > 0 ? argBetween(0, kTop, (a, b) => a > b) : 0;       // terendah sebelum top
+        if (kFinish === kImpact && kImpact < last) kFinish = last;
+    }
+    kBack = Math.round((kStart + kTop) / 2);
 
     const fi = (k) => valid[k];
     const iSet = fi(kStart), iBack = fi(kBack), iTop = fi(kTop), iImp = fi(kImpact), iFin = fi(kFinish);
@@ -390,9 +405,12 @@ function analyse(frames, W, H, view, hand) {
         .map((m) => ({ title: DRILLS[m.key][0], text: DRILLS[m.key][1] }));
 
     const worst = metrics.slice().sort((a, b) => a.score - b.score)[0];
-    const insight = score >= 80
+    let insight = score >= 80
         ? 'Swing kamu sudah bagus! Fokus utama berikutnya: ' + worst.label.toLowerCase() + '. ' + worst.note
         : 'Fokus perbaikan utama: ' + worst.label.toLowerCase() + '. ' + worst.note;
+    if (approx) {
+        insight = 'Catatan: video tidak memuat swing lengkap dari posisi siap, jadi tahapan diperkirakan. ' + insight;
+    }
 
     return {
         score,
