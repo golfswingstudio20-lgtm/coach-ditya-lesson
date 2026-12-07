@@ -103,6 +103,8 @@
                 <div class="sa-insight" style="margin-bottom:16px"><b>Insight AI:</b> {{ $analysis->insight }}</div>
             @endif
 
+            @include('swing._ai_coach', ['analysis' => $analysis, 'url' => route('admin.swing.ai-coach', $analysis), 'admin' => true])
+
             @if (! empty($analysis->phases))
                 <div class="section-card">
                     <div class="section-card-head"><h2>Tahapan swing</h2></div>

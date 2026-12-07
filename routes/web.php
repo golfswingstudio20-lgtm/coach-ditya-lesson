@@ -123,6 +123,12 @@ Route::middleware([
         ->whereNumber('analysis')
         ->middleware('throttle:40,1')
         ->name('swing.capture');
+
+    // AI Coach (Claude / Gemini) - analisis tambahan dari gambar tahapan swing
+    Route::post('/swing/{analysis}/ai-coach', [SwingAnalysisController::class, 'aiCoach'])
+        ->whereNumber('analysis')
+        ->middleware('throttle:10,1')
+        ->name('swing.ai-coach');
 });
 
 
@@ -287,6 +293,11 @@ Route::middleware([
         ->whereNumber('analysis')
         ->middleware('throttle:60,1')
         ->name('admin.swing.capture');
+
+    Route::post('/admin/swing/{analysis}/ai-coach', [AdminSwingAnalysisController::class, 'aiCoach'])
+        ->whereNumber('analysis')
+        ->middleware('throttle:20,1')
+        ->name('admin.swing.ai-coach');
 
     /*
     |--------------------------------------------------------------------------

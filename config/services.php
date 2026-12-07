@@ -28,6 +28,22 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    // AI Coach untuk Golf Analyzer. Tanpa ANTHROPIC_API_KEY / GEMINI_API_KEY fitur ini otomatis nonaktif.
+    'ai_coach' => [
+        'provider' => env('AI_COACH_PROVIDER'), // kosong = otomatis (Claude kalau ada key-nya, selain itu Gemini)
+        'timeout' => (int) env('AI_COACH_TIMEOUT', env('ANTHROPIC_TIMEOUT', 25)),
+    ],
+
+    'anthropic' => [
+        'key' => env('ANTHROPIC_API_KEY'),
+        'model' => env('ANTHROPIC_MODEL', 'claude-sonnet-5-5'),
+    ],
+
+    'gemini' => [
+        'key' => env('GEMINI_API_KEY'),
+        'model' => env('GEMINI_MODEL', 'gemini-flash-latest'),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

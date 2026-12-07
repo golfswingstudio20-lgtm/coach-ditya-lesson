@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * phases:  [{key, name, score, note, image}]   image = path di disk public (boleh null)
  * tips:    [{title, text}]
  * captures: [{image, at}]   gambar dari Studio Video (frame + garis/sudut)
+ * ai_coach: {summary, strengths[], fixes[{issue, why, drill}], focus, model}   analisis Claude (boleh null)
  */
 class SwingAnalysis extends Model
 {
@@ -27,7 +28,7 @@ class SwingAnalysis extends Model
 
     protected $fillable = [
         'user_id', 'camera_view', 'handedness', 'score', 'metrics', 'phases', 'tips',
-        'insight', 'duration_ms', 'frames', 'coach_note', 'captures',
+        'insight', 'duration_ms', 'frames', 'coach_note', 'captures', 'ai_coach', 'ai_coach_at',
     ];
 
     protected function casts(): array
@@ -37,6 +38,8 @@ class SwingAnalysis extends Model
             'phases'  => 'array',
             'tips'    => 'array',
             'captures' => 'array',
+            'ai_coach' => 'array',
+            'ai_coach_at' => 'datetime',
         ];
     }
 

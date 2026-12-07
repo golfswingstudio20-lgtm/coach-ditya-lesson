@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\SwingAnalysis;
 use App\Models\User;
+use App\Support\ClaudeSwingCoach;
 use App\Support\SwingAnalysisStore;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Validation\Rule;
@@ -98,6 +99,14 @@ class AdminSwingAnalysisController extends Controller
         return $saved
             ? response()->json(['ok' => true] + $saved)
             : response()->json(['ok' => false, 'message' => 'Capture gagal disimpan (maksimal 12 gambar per analisis).'], 422);
+    }
+
+    /** AI Coach (Claude / Gemini). Coach boleh membuat ulang analisis dengan refresh=1. */
+    public function aiCoach(Request $request, SwingAnalysis $analysis): JsonResponse
+    {
+        $result = ClaudeSwingCoach::analyse($analysis, $request->boolean('refresh'));
+
+        return response()->json($result, $result['ok'] ? 200 : 422);
     }
 
     public function show(SwingAnalysis $analysis): View

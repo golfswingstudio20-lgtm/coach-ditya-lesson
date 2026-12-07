@@ -75,6 +75,10 @@
         </section>
     @endif
 
+    @if ($isOwner)
+        @include('swing._ai_coach', ['analysis' => $analysis, 'url' => route('swing.ai-coach', $analysis)])
+    @endif
+
     <section class="sw-card cdl-ink-card">
         <h2>Detail Penilaian</h2>
         @foreach ($analysis->metrics ?? [] as $m)

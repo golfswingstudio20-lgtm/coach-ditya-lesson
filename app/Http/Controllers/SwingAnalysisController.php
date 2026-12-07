@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\SwingAnalysis;
+use App\Support\ClaudeSwingCoach;
 use App\Support\SwingAnalysisStore;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -60,6 +61,16 @@ class SwingAnalysisController extends Controller
         return $saved
             ? response()->json(['ok' => true] + $saved)
             : response()->json(['ok' => false, 'message' => 'Capture gagal disimpan (maksimal 12 gambar per analisis).'], 422);
+    }
+
+    /** AI Coach (Claude / Gemini): buat / ambil analisis AI untuk hasil swing milik customer sendiri. */
+    public function aiCoach(Request $request, SwingAnalysis $analysis): JsonResponse
+    {
+        abort_unless($request->user()->id === $analysis->user_id, 404);
+
+        $result = ClaudeSwingCoach::analyse($analysis);
+
+        return response()->json($result, $result['ok'] ? 200 : 422);
     }
 
     public function show(Request $request, SwingAnalysis $analysis): View
