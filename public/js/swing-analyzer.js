@@ -11,7 +11,10 @@
  */
 const MP_VERSION = '0.10.14';
 const MP_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@' + MP_VERSION;
-const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+// Model "full" lebih akurat untuk video dari belakang/samping & golfer yang kecil di layar.
+// Kalau gagal dimuat (koneksi lambat / HP lemah), otomatis pakai model "lite".
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+const MODEL_URL_LITE = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
 const MAX_SIZE_MB = 150;
 const MIN_SEC = 1.5;
@@ -178,19 +181,21 @@ function loadLandmarker() {
             throw new Error('AI tidak bisa dimuat. Periksa koneksi internet lalu coba lagi.');
         }
         const fileset = await vision.FilesetResolver.forVisionTasks(MP_URL + '/wasm');
-        const make = (delegate) => vision.PoseLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: MODEL_URL, delegate },
+        const make = (model, delegate) => vision.PoseLandmarker.createFromOptions(fileset, {
+            baseOptions: { modelAssetPath: model, delegate },
             runningMode: 'VIDEO',
             numPoses: 1,
-            minPoseDetectionConfidence: 0.5,
-            minPosePresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5,
+            // Ambang lebih longgar supaya swing cepat (frame blur) & pose dari belakang tetap terbaca
+            minPoseDetectionConfidence: 0.3,
+            minPosePresenceConfidence: 0.3,
+            minTrackingConfidence: 0.3,
         });
-        try {
-            return await make('GPU');
-        } catch (e) {
-            return await make('CPU');
+        for (const model of [MODEL_URL, MODEL_URL_LITE]) {
+            for (const delegate of ['GPU', 'CPU']) {
+                try { return await make(model, delegate); } catch (e) { /* coba kombinasi berikutnya */ }
+            }
         }
+        throw new Error('AI pendeteksi pose gagal dimuat. Coba muat ulang halaman.');
     })();
     landmarkerPromise.catch(() => { landmarkerPromise = null; });
     return landmarkerPromise;
@@ -231,7 +236,11 @@ async function sampleFrames(video, landmarker, onProgress) {
 
 function analyse(frames, W, H, view, hand) {
     const valid = frames.map((f, i) => (f.pose ? i : -1)).filter((i) => i >= 0);
-    if (valid.length < Math.max(12, frames.length * 0.55)) {
+    // Hitung kecukupan pose hanya di rentang saat golfer terlihat (frame pertama s/d terakhir
+    // yang terdeteksi). Bagian awal/akhir video tanpa golfer (kamera mengikuti bola, orang lewat,
+    // jeda sebelum swing) tidak lagi membuat analisis gagal.
+    const span = valid.length ? valid[valid.length - 1] - valid[0] + 1 : 0;
+    if (valid.length < 12 || valid.length < span * 0.5 || valid.length < frames.length * 0.25) {
         throw new Error('Pose tubuh kurang terdeteksi. Pastikan seluruh badan (kepala sampai kaki) terlihat, cahaya cukup, dan kamera diam.');
     }
 
