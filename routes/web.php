@@ -129,6 +129,14 @@ Route::middleware([
         ->whereNumber('analysis')
         ->middleware('throttle:10,1')
         ->name('swing.ai-coach');
+
+    Route::post('/swing/bola', [SwingAnalysisController::class, 'locateBall'])
+        ->middleware('throttle:20,1')
+        ->name('swing.ball');
+
+    Route::post('/swing/ai-nilai', [SwingAnalysisController::class, 'aiScore'])
+        ->middleware('throttle:15,1')
+        ->name('swing.ai-score');
 });
 
 
@@ -298,6 +306,14 @@ Route::middleware([
         ->whereNumber('analysis')
         ->middleware('throttle:20,1')
         ->name('admin.swing.ai-coach');
+
+    Route::post('/admin/swing/bola', [AdminSwingAnalysisController::class, 'locateBall'])
+        ->middleware('throttle:30,1')
+        ->name('admin.swing.ball');
+
+    Route::post('/admin/swing/ai-nilai', [AdminSwingAnalysisController::class, 'aiScore'])
+        ->middleware('throttle:30,1')
+        ->name('admin.swing.ai-score');
 
     /*
     |--------------------------------------------------------------------------

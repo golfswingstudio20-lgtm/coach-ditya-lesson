@@ -31,7 +31,7 @@ return [
     // AI Coach untuk Golf Analyzer. Tanpa ANTHROPIC_API_KEY / GEMINI_API_KEY fitur ini otomatis nonaktif.
     'ai_coach' => [
         'provider' => env('AI_COACH_PROVIDER'), // kosong = otomatis (Claude kalau ada key-nya, selain itu Gemini)
-        'timeout' => (int) env('AI_COACH_TIMEOUT', env('ANTHROPIC_TIMEOUT', 25)),
+        'timeout' => (int) env('AI_COACH_TIMEOUT', env('ANTHROPIC_TIMEOUT', 27)),
     ],
 
     'anthropic' => [

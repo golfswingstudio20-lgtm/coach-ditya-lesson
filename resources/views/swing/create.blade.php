@@ -41,7 +41,7 @@
 @endpush
 
 @section('content')
-<div class="sw" data-swing-app data-store-url="{{ route('swing.store') }}">
+<div class="sw" data-swing-app data-ai-url="{{ \App\Support\ClaudeSwingCoach::enabled() ? route('swing.ai-score') : '' }}" data-store-url="{{ route('swing.store') }}">
     <div class="sw-head">
         <a href="{{ route('swing.index') }}" class="sw-back" aria-label="Kembali">{!! Icons::svg('back') !!}</a>
         <h1 class="cdl-title">ANALISIS<br>SWING</h1>

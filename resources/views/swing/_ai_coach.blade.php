@@ -51,6 +51,9 @@
         @endif
     </div>
 
+    @if (! empty($coach['scored']))
+        <p class="aic-note"><b>Skor & penilaian di halaman ini dinilai oleh AI {{ $label }}</b> dari gambar tiap tahapan swing.</p>
+    @endif
     <p class="aic-note">Analisis AI dari gambar 2D, bisa keliru. Tetap konsultasikan dengan Coach Ditya.</p>
 </section>
 

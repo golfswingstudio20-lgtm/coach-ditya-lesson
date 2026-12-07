@@ -40,6 +40,8 @@ class SwingAnalysisStore
             'tips'              => ['nullable', 'array', 'max:8'],
             'tips.*.title'      => ['required', 'string', 'max:60'],
             'tips.*.text'       => ['required', 'string', 'max:220'],
+            // Analisis coach dari AI (Gemini/Claude) yang dibuat sebelum disimpan (boleh kosong)
+            'ai_coach'          => ['nullable', 'array'],
         ];
     }
 
@@ -65,6 +67,11 @@ class SwingAnalysisStore
             'tips'        => array_values($data['tips'] ?? []),
             'phases'      => [],
         ]);
+
+        $coach = ! empty($data['ai_coach']) ? ClaudeSwingCoach::sanitizeCoach($data['ai_coach']) : null;
+        if ($coach) {
+            $analysis->forceFill(['ai_coach' => $coach, 'ai_coach_at' => now()])->save();
+        }
 
         $phases = [];
         foreach ($data['phases'] as $phase) {

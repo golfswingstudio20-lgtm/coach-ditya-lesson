@@ -38,6 +38,7 @@ function init(app) {
         user: $('#sw-user'),
     };
     const storeUrl = app.getAttribute('data-store-url');
+    const aiUrl = app.getAttribute('data-ai-url') || '';
     const csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
     let objectUrl = null;
 
@@ -123,10 +124,26 @@ function init(app) {
                 delete ph.index;
             }
 
+            // Penilaian oleh AI (Gemini/Claude): skor, nilai tiap aspek, catatan tahapan, saran & analisis coach.
+            // Kalau AI gagal / kuota habis, hasil MediaPipe di atas tetap dipakai.
+            let aiCoach = null;
+            if (aiUrl) {
+                setProgress(90, 'AI sedang menilai swing kamu… (15–30 detik)', 4);
+                const ai = await aiScore(view, hand, result);
+                if (ai) {
+                    applyAi(result, ai);
+                    aiCoach = ai.coach || null;
+                    setProgress(94, 'Penilaian AI selesai.', 4);
+                } else {
+                    setProgress(94, 'AI tidak merespons, memakai penilaian otomatis.', 4);
+                }
+            }
+
             setProgress(95, 'Menyimpan hasil…', 4);
             const body = {
                 camera_view: view, handedness: hand, score: result.score, duration_ms: Math.round(el.video.duration * 1000),
                 frames: frames.length, insight: result.insight, metrics: result.metrics, phases: result.phases, tips: result.tips,
+                ai_coach: aiCoach,
             };
             // Admin: analisis untuk customer yang dipilih (kosong = untuk coach sendiri)
             if (el.user) body.user_id = el.user.value ? Number(el.user.value) : null;
@@ -154,7 +171,7 @@ function init(app) {
             setStep(3);
             mod.openStudio({
                 root: studio, src: objectUrl, frames, width: W, height: H, view, hand, phases: phaseTimes,
-                score: result.score, resultUrl: json.redirect, captureUrl: json.capture_url || null, csrf,
+                score: result.score, resultUrl: json.redirect, captureUrl: json.capture_url || null, ballUrl: json.ball_url || null, csrf,
             });
         } catch (e) {
             console.error(e);
@@ -165,6 +182,45 @@ function init(app) {
             showError(e && e.message ? e.message : 'Analisis gagal. Coba video lain.');
         }
     });
+
+    async function aiScore(view, hand, result) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 40000);
+        try {
+            const res = await fetch(aiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                credentials: 'same-origin',
+                signal: ctrl.signal,
+                body: JSON.stringify({
+                    camera_view: view, handedness: hand,
+                    metrics: result.metrics.map((m) => ({ key: m.key, label: m.label, value: m.value, unit: m.unit })),
+                    phases: result.phases.map((p) => ({ key: p.key, name: p.name, image: p.image || null })),
+                }),
+            });
+            const json = await res.json().catch(() => ({}));
+            return res.ok && json.ok && json.result ? json.result : null;
+        } catch (e) {
+            return null;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+}
+
+/** Timpa penilaian MediaPipe dengan penilaian AI (sudut hasil ukur tetap disimpan sebagai data). */
+function applyAi(result, ai) {
+    if (Number.isFinite(ai.score)) result.score = ai.score;
+    result.metrics.forEach((m) => {
+        const a = ai.metrics && ai.metrics[m.key];
+        if (a) { m.score = a.score; if (a.note) m.note = a.note; }
+    });
+    result.phases.forEach((p) => {
+        const a = ai.phases && ai.phases[p.key];
+        if (a) { p.score = a.score; if (a.note) p.note = a.note; }
+    });
+    if (ai.insight) result.insight = ai.insight;
+    if (ai.tips && ai.tips.length) result.tips = ai.tips;
 }
 
 /* ---------------- MediaPipe ---------------- */

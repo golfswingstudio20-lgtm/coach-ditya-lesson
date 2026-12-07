@@ -87,6 +87,7 @@ class AdminSwingAnalysisController extends Controller
             'id'       => $analysis->id,
             'redirect' => route('admin.swing.show', $analysis),
             'capture_url' => route('admin.swing.capture', $analysis),
+            'ball_url' => ClaudeSwingCoach::enabled() ? route('admin.swing.ball') : null,
         ]);
     }
 
@@ -105,6 +106,32 @@ class AdminSwingAnalysisController extends Controller
     public function aiCoach(Request $request, SwingAnalysis $analysis): JsonResponse
     {
         $result = ClaudeSwingCoach::analyse($analysis, $request->boolean('refresh'));
+
+        return response()->json($result, $result['ok'] ? 200 : 422);
+    }
+
+    /** Penilaian swing oleh AI (Gemini/Claude) sebelum hasil disimpan. Gambar tidak disimpan di sini. */
+    public function aiScore(Request $request): JsonResponse
+    {
+        $request->validate([
+            'camera_view'    => ['required', 'string', 'max:20'],
+            'handedness'     => ['required', 'string', 'max:10'],
+            'metrics'        => ['nullable', 'array', 'max:12'],
+            'phases'         => ['required', 'array', 'max:6'],
+            'phases.*.key'   => ['required', 'string', 'max:20'],
+            'phases.*.name'  => ['nullable', 'string', 'max:40'],
+            'phases.*.image' => ['nullable', 'string', 'max:400000'],
+        ]);
+        $result = ClaudeSwingCoach::scoreSwing($request->only(['camera_view', 'handedness', 'metrics', 'phases']));
+
+        return response()->json($result, $result['ok'] ? 200 : 422);
+    }
+
+    /** Studio Video: AI mencari posisi bola di frame setup (gambar dikirim dari browser, tidak disimpan). */
+    public function locateBall(Request $request): JsonResponse
+    {
+        $request->validate(['image' => ['required', 'string', 'max:1500000']]);
+        $result = ClaudeSwingCoach::locateBall($request->input('image'));
 
         return response()->json($result, $result['ok'] ? 200 : 422);
     }

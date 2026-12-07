@@ -54,7 +54,7 @@
         </div>
     </section>
 
-    <div class="sw" data-swing-app data-store-url="{{ route('admin.swing.store') }}">
+    <div class="sw" data-swing-app data-ai-url="{{ \App\Support\ClaudeSwingCoach::enabled() ? route('admin.swing.ai-score') : '' }}" data-store-url="{{ route('admin.swing.store') }}">
         <div class="sw-steps">
             <span class="on" data-step="1">1. Video</span>
             <span data-step="2">2. Analisis</span>

@@ -103,12 +103,66 @@ class ClaudeSwingCoach
         return ['ok' => true, 'coach' => $coach];
     }
 
+    /**
+     * Cari posisi bola golf (atau kepala stick yang menutupi bola) pada gambar posisi setup.
+     * Dipakai Studio Video supaya garis plane & alignment berangkat dari bola yang benar.
+     *
+     * @return array{ok: bool, x?: float, y?: float, what?: string, message?: string}  x,y = 0..1 dari kiri-atas
+     */
+    public static function locateBall(string $dataUrl): array
+    {
+        $provider = self::provider();
+
+        if (! $provider) {
+            return ['ok' => false, 'message' => 'AI belum aktif.'];
+        }
+
+        if (! preg_match('#^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$#', $dataUrl, $m)) {
+            return ['ok' => false, 'message' => 'Gambar tidak valid.'];
+        }
+
+        $image = ['label' => '', 'mime' => 'image/' . $m[1], 'data' => $m[2]];
+        $system = <<<'TXT'
+Kamu mendeteksi objek pada foto golf. Cari BOLA GOLF yang siap dipukul (di tanah atau di atas tee)
+pada posisi address/setup. Kalau bola tertutup kepala stick, pakai titik tengah bawah kepala stick
+(tempat bola berada). Jangan memilih sepatu, sarung tangan, tee marker, atau benda putih lain.
+Balas HANYA JSON: {"found": true|false, "what": "ball"|"clubhead", "box_2d": [ymin, xmin, ymax, xmax]}
+dengan koordinat dinormalisasi 0-1000 terhadap ukuran gambar.
+TXT;
+        $prompt = 'Di mana bola golf yang akan dipukul pada gambar ini? Beri box_2d bola (atau kepala stick yang menutupinya).';
+
+        $result = $provider === 'gemini'
+            ? self::callGemini([$image], $prompt, $system, 1024)
+            : self::callClaude([$image], $prompt, $system, 300);
+
+        if (! $result['ok']) {
+            return $result;
+        }
+
+        $start = strpos($result['text'], '{');
+        $end = strrpos($result['text'], '}');
+        $data = $start !== false && $end > $start ? json_decode(substr($result['text'], $start, $end - $start + 1), true) : null;
+        $box = is_array($data) ? ($data['box_2d'] ?? null) : null;
+
+        if (! is_array($data) || empty($data['found']) || ! is_array($box) || count($box) !== 4) {
+            return ['ok' => false, 'message' => 'AI tidak menemukan bola di gambar.'];
+        }
+
+        [$y1, $x1, $y2, $x2] = array_map('floatval', array_values($box));
+        $x = max(0, min(1, (($x1 + $x2) / 2) / 1000));
+        $y = max(0, min(1, (($y1 + $y2) / 2) / 1000));
+
+        return ['ok' => true, 'x' => round($x, 4), 'y' => round($y, 4), 'what' => (string) ($data['what'] ?? 'ball')];
+    }
+
     /** @return array{ok: bool, text?: string, model?: string, message?: string} */
-    private static function callClaude(array $images, string $prompt): array
+    private static function callClaude(array $images, string $prompt, ?string $system = null, int $maxTokens = 1500): array
     {
         $content = [];
         foreach ($images as $img) {
-            $content[] = ['type' => 'text', 'text' => 'Tahapan: ' . $img['label']];
+            if ($img['label'] !== '') {
+                $content[] = ['type' => 'text', 'text' => 'Tahapan: ' . $img['label']];
+            }
             $content[] = ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $img['mime'], 'data' => $img['data']]];
         }
         $content[] = ['type' => 'text', 'text' => $prompt];
@@ -122,8 +176,8 @@ class ClaudeSwingCoach
                 ->timeout(self::timeout())
                 ->post(self::API_URL, [
                     'model' => (string) config('services.anthropic.model'),
-                    'max_tokens' => 1500,
-                    'system' => self::system(),
+                    'max_tokens' => $maxTokens,
+                    'system' => $system ?? self::system(),
                     'messages' => [['role' => 'user', 'content' => $content]],
                 ]);
         } catch (Throwable $e) {
@@ -151,13 +205,15 @@ class ClaudeSwingCoach
     }
 
     /** @return array{ok: bool, text?: string, model?: string, message?: string} */
-    private static function callGemini(array $images, string $prompt): array
+    private static function callGemini(array $images, string $prompt, ?string $system = null, int $maxTokens = 4096): array
     {
         $model = (string) config('services.gemini.model', 'gemini-flash-latest');
 
         $parts = [];
         foreach ($images as $img) {
-            $parts[] = ['text' => 'Tahapan: ' . $img['label']];
+            if ($img['label'] !== '') {
+                $parts[] = ['text' => 'Tahapan: ' . $img['label']];
+            }
             $parts[] = ['inline_data' => ['mime_type' => $img['mime'], 'data' => $img['data']]];
         }
         $parts[] = ['text' => $prompt];
@@ -167,11 +223,11 @@ class ClaudeSwingCoach
                 ->acceptJson()
                 ->timeout(self::timeout())
                 ->post(sprintf(self::GEMINI_URL, rawurlencode($model)), [
-                    'system_instruction' => ['parts' => [['text' => self::system()]]],
+                    'system_instruction' => ['parts' => [['text' => $system ?? self::system()]]],
                     'contents' => [['role' => 'user', 'parts' => $parts]],
                     'generationConfig' => [
                         'responseMimeType' => 'application/json',
-                        'maxOutputTokens' => 4096,
+                        'maxOutputTokens' => $maxTokens,
                         'temperature' => 0.4,
                     ],
                 ]);
@@ -327,17 +383,137 @@ TXT;
             return null;
         }
 
+        return self::sanitizeCoach($data);
+    }
+
+    /** Rapikan isi analisis coach (summary, strengths, fixes, focus) dari AI. */
+    public static function sanitizeCoach(array $data): ?array
+    {
+        if (empty($data['summary'])) {
+            return null;
+        }
+
         $str = fn ($v, $max) => mb_substr(trim((string) $v), 0, $max);
 
         return [
             'summary' => $str($data['summary'], 800),
-            'strengths' => array_values(array_filter(array_map(fn ($s) => $str($s, 240), array_slice((array) ($data['strengths'] ?? []), 0, 5)))),
+            'strengths' => array_values(array_filter(array_map(fn ($s) => is_scalar($s) ? $str($s, 240) : '', array_slice((array) ($data['strengths'] ?? []), 0, 5)))),
             'fixes' => array_values(array_filter(array_map(fn ($f) => is_array($f) && ! empty($f['issue']) ? [
                 'issue' => $str($f['issue'], 160),
                 'why' => $str($f['why'] ?? '', 400),
                 'drill' => $str($f['drill'] ?? '', 400),
             ] : null, array_slice((array) ($data['fixes'] ?? []), 0, 4)))),
             'focus' => $str($data['focus'] ?? '', 300),
+            'provider' => in_array($data['provider'] ?? null, ['gemini', 'claude'], true) ? $data['provider'] : null,
+            'model' => isset($data['model']) ? $str($data['model'], 80) : null,
+            'scored' => ! empty($data['scored']),
         ];
+    }
+
+    /**
+     * Penilaian swing LENGKAP oleh AI (dipanggil browser sebelum hasil disimpan):
+     * skor, nilai tiap aspek, catatan tiap tahapan, insight, saran latihan, dan analisis coach.
+     * Angka sudut dari MediaPipe ikut dikirim sebagai data pendukung.
+     *
+     * @param  array  $input  {camera_view, handedness, score, metrics[], phases[{key,name,image}]}
+     * @return array{ok: bool, result?: array, message?: string}
+     */
+    public static function scoreSwing(array $input): array
+    {
+        $provider = self::provider();
+
+        if (! $provider) {
+            return ['ok' => false, 'message' => 'AI belum aktif.'];
+        }
+
+        $images = [];
+        foreach ($input['phases'] ?? [] as $ph) {
+            if (! empty($ph['image']) && preg_match('#^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$#', $ph['image'], $m)) {
+                $images[] = ['label' => (string) ($ph['name'] ?? $ph['key']), 'mime' => 'image/' . $m[1], 'data' => $m[2]];
+            }
+        }
+
+        $metricKeys = ['posture', 'rotation', 'arm', 'head', 'tempo', 'balance'];
+        $phaseKeys = SwingAnalysisStore::PHASE_KEYS;
+
+        $metricLines = collect($input['metrics'] ?? [])->map(function ($m) {
+            $value = isset($m['value']) && $m['value'] !== null ? ' = ' . $m['value'] . ($m['unit'] ?? '') : '';
+
+            return '- ' . ($m['key'] ?? '') . ' (' . ($m['label'] ?? '') . ')' . $value;
+        })->implode("\n");
+
+        $system = self::system() . <<<'TXT'
+
+
+TUGAS TAMBAHAN: kamu juga yang MEMBERI NILAI swing ini (bukan sekadar mengomentari).
+Nilai 0-100 untuk tiap aspek, berdasarkan gambar tahapan; angka sudut hanya data pendukung (bisa meleset).
+Skala: 85-100 sangat baik, 70-84 baik, 55-69 cukup, di bawah 55 perlu banyak perbaikan.
+Kalau sebuah aspek tidak bisa dinilai dari sudut kamera ini, beri nilai wajar (sekitar 70) dan sebutkan di catatannya.
+
+Balas HANYA JSON valid dengan bentuk:
+{
+  "score": 0-100,
+  "metrics": [{"key": "posture|rotation|arm|head|tempo|balance", "score": 0-100, "note": "maks 1 kalimat"}],
+  "phases": [{"key": "setup|backswing|top|impact|finish", "score": 0-100, "note": "maks 1 kalimat"}],
+  "insight": "1-2 kalimat: hal terpenting yang perlu diperbaiki",
+  "tips": [{"title": "nama latihan singkat", "text": "cara latihan, maks 2 kalimat"}],
+  "coach": {"summary": "...", "strengths": ["..."], "fixes": [{"issue": "...", "why": "...", "drill": "..."}], "focus": "..."}
+}
+TXT;
+
+        $prompt = implode("\n", array_filter([
+            'Nilai swing golf ini.',
+            'Sudut kamera: ' . (SwingAnalysis::VIEWS[$input['camera_view'] ?? ''] ?? ($input['camera_view'] ?? '-')) . '.',
+            'Tangan: ' . (SwingAnalysis::HANDS[$input['handedness'] ?? ''] ?? ($input['handedness'] ?? '-')) . '.',
+            count($images) ? 'Gambar di atas berurutan sesuai tahapan swing.' : 'Tidak ada gambar; nilai dari data saja dan sebutkan keterbatasannya.',
+            $metricLines ? "Data sudut dari deteksi pose (pendukung):\n" . $metricLines : null,
+            'Isi metrics untuk keenam key: ' . implode(', ', $metricKeys) . '. Isi phases untuk kelima key: ' . implode(', ', $phaseKeys) . '.',
+        ]));
+
+        $result = $provider === 'gemini'
+            ? self::callGemini($images, $prompt, $system, 6000)
+            : self::callClaude($images, $prompt, $system, 2500);
+
+        if (! $result['ok']) {
+            return $result;
+        }
+
+        $start = strpos($result['text'], '{');
+        $end = strrpos($result['text'], '}');
+        $data = $start !== false && $end > $start ? json_decode(substr($result['text'], $start, $end - $start + 1), true) : null;
+
+        if (! is_array($data) || ! isset($data['score'])) {
+            Log::warning('AI Coach: penilaian tidak terbaca: ' . mb_substr($result['text'], 0, 500));
+
+            return ['ok' => false, 'message' => 'Penilaian AI tidak terbaca.'];
+        }
+
+        $str = fn ($v, $max) => mb_substr(trim((string) $v), 0, $max);
+        $num = fn ($v) => (int) max(0, min(100, round((float) $v)));
+        $byKey = function ($list, array $keys) use ($str, $num) {
+            $out = [];
+            foreach ((array) $list as $row) {
+                if (is_array($row) && in_array($row['key'] ?? null, $keys, true) && isset($row['score'])) {
+                    $out[$row['key']] = ['score' => $num($row['score']), 'note' => $str($row['note'] ?? '', 200)];
+                }
+            }
+
+            return $out;
+        };
+
+        $coach = is_array($data['coach'] ?? null)
+            ? self::sanitizeCoach($data['coach'] + ['provider' => $provider, 'model' => $result['model'], 'scored' => true])
+            : null;
+
+        return ['ok' => true, 'result' => [
+            'provider' => $provider,
+            'score' => $num($data['score']),
+            'metrics' => $byKey($data['metrics'] ?? [], $metricKeys),
+            'phases' => $byKey($data['phases'] ?? [], $phaseKeys),
+            'insight' => $str($data['insight'] ?? '', 590),
+            'tips' => array_values(array_filter(array_map(fn ($t) => is_array($t) && ! empty($t['title']) && ! empty($t['text'])
+                ? ['title' => $str($t['title'], 60), 'text' => $str($t['text'], 220)] : null, array_slice((array) ($data['tips'] ?? []), 0, 4)))),
+            'coach' => $coach,
+        ]];
     }
 }

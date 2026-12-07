@@ -612,6 +612,39 @@ export function openStudio(o) {
             say('Bola belum terdeteksi otomatis. Pakai "Tandai bola" lalu klik bolanya supaya garis plane pas.');
         }
         draw();
+        await aiBall();
+    }
+
+    // AI (Gemini/Claude) mencari bola di frame setup. Lebih andal dari deteksi warna untuk bola di atas tee,
+    // bola yang tertutup kepala stick, atau video dari belakang/jauh. Hasilnya menggantikan deteksi otomatis,
+    // tapi tidak menimpa bola yang sudah ditandai manual.
+    async function aiBall() {
+        if (!o.ballUrl || !ball.auto) return;
+        try {
+            const cw = Math.min(1024, W), ch = Math.round(cw / ratio);
+            const cv = document.createElement('canvas');
+            cv.width = cw; cv.height = ch;
+            cv.getContext('2d').drawImage(vw, 0, 0, cw, ch);
+            say('AI sedang mencari posisi bola…');
+            const res = await fetch(o.ballUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': o.csrf },
+                credentials: 'same-origin',
+                body: JSON.stringify({ image: cv.toDataURL('image/jpeg', 0.85) }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!ball.auto) return; // user sudah menandai bola sendiri selama menunggu
+            if (json.ok && isFinite(json.x) && isFinite(json.y)) {
+                ball = { x: json.x, y: json.y, auto: true, found: true, ai: true };
+                ballTrail = [];
+                say(json.what === 'clubhead'
+                    ? 'AI menemukan posisi bola di balik kepala stick. Kalau meleset, pakai "Tandai bola".'
+                    : 'AI menemukan posisi bola. Kalau meleset, pakai "Tandai bola" lalu klik bolanya.');
+            } else if (!ball.found) {
+                say('Bola belum ditemukan. Pakai "Tandai bola" lalu klik bolanya supaya garis plane pas.');
+            }
+        } catch (e) { /* AI gagal: tetap pakai deteksi otomatis */ }
+        draw();
     }
 
     // Jejak stick: cari kepala stick = bagian bergerak paling jauh dari tangan, sejauh panjang stick
